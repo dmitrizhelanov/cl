@@ -2,7 +2,6 @@ from pandas import DataFrame
 import talib.abstract as ta
 import freqtrade.vendor.qtpylib.indicators as qtpylib
 from freqtrade.strategy import IStrategy, IntParameter, CategoricalParameter
-from technical.indicators import ichimoku
 
 
 class Step6_EMA_Kijun_4h(IStrategy):
@@ -33,36 +32,40 @@ class Step6_EMA_Kijun_4h(IStrategy):
     )
 
     def populate_indicators(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
-        dataframe["ema_fast"] = ta.EMA(dataframe, timeperiod=self.ema_period.value)
+        for p in range(5, 31):
+            dataframe[f"ema_{p}"] = ta.EMA(dataframe, timeperiod=p)
 
-        ichi = ichimoku(
-            dataframe,
-            conversion_line_periods=9,
-            base_line_periods=self.kijun_period.value,
-            laggin_span=52,
-            displacement=26,
-        )
-        dataframe["kijun"] = ichi["kijun_sen"]
+        for p in range(20, 61):
+            dataframe[f"kijun_{p}"] = (
+                dataframe["high"].rolling(p).max()
+                + dataframe["low"].rolling(p).min()
+            ) / 2
 
         dataframe["volume_usdt"] = dataframe["volume"] * dataframe["close"]
-        dataframe["volume_usdt_mean_20"] = dataframe["volume_usdt"].rolling(20).mean()
+        dataframe["volume_usdt_sma20"] = dataframe["volume_usdt"].rolling(20).mean()
 
         return dataframe
 
     def populate_entry_trend(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
+        ema = dataframe[f"ema_{self.ema_period.value}"]
+        kijun = dataframe[f"kijun_{self.kijun_period.value}"]
+
         dataframe.loc[
             (
-                qtpylib.crossed_above(dataframe["ema_fast"], dataframe["kijun"])
-                & (dataframe["volume_usdt_mean_20"] > self.min_volume_usdt.value)
+                qtpylib.crossed_above(ema, kijun)
+                & (dataframe["volume_usdt_sma20"] > self.min_volume_usdt.value)
                 & (dataframe["volume"] > 0)
             ),
-            "enter_long",
-        ] = 1
+            ["enter_long", "enter_tag"],
+        ] = (1, "ema_x_kijun_up")
         return dataframe
 
     def populate_exit_trend(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
+        ema = dataframe[f"ema_{self.ema_period.value}"]
+        kijun = dataframe[f"kijun_{self.kijun_period.value}"]
+
         dataframe.loc[
-            qtpylib.crossed_below(dataframe["ema_fast"], dataframe["kijun"]),
-            "exit_long",
-        ] = 1
+            qtpylib.crossed_below(ema, kijun),
+            ["exit_long", "exit_tag"],
+        ] = (1, "ema_x_kijun_down")
         return dataframe
